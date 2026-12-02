@@ -9,6 +9,19 @@ from db import create_table, get_connection, insert_message
 MAX_ATTEMPTS = 5   # kafka-python-ng sometimes crashes on Windows while joining the group
 
 
+def deserialize(raw):
+    """Decode JSON when possible; keep plain text (e.g. from the console producer) as a string.
+
+    Without this, one non-JSON message makes json.loads raise ValueError every time it is
+    read, and the consumer keeps retrying on the same message without ever getting past it.
+    """
+    text = raw.decode("utf-8", errors="replace")
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
 def make_consumer():
     return KafkaConsumer(
         TOPIC,
@@ -16,7 +29,7 @@ def make_consumer():
         group_id="demo-group",
         auto_offset_reset="earliest",   # read from the start if no committed offset exists
         enable_auto_commit=True,
-        value_deserializer=lambda v: json.loads(v.decode("utf-8")),
+        value_deserializer=deserialize,
         consumer_timeout_ms=10_000,     # stop iterating after 10 s with no new messages
     )
 
@@ -31,7 +44,8 @@ def close_quietly(consumer):
 def handle(msg, conn):
     print(
         f"Received: '{msg.value}' <- topic={msg.topic} "
-        f"partition={msg.partition} offset={msg.offset} key={msg.key.decode()}",
+        f"partition={msg.partition} offset={msg.offset} "
+        f"key={msg.key.decode() if msg.key else None}",
         flush=True,
     )
     if insert_message(conn, msg):
